@@ -1,5 +1,99 @@
 # OSPS Baseline release notes
 
+<!-- Use the template below to start the release notes for the next version. -->
+
+<!--
+## TEMPLATE
+
+### New controls
+
+* Level 1
+    * (none)
+* Level 2
+    * (none)
+* Level 3
+    * (none)
+
+### Modified controls
+
+(none)
+
+### Removed controls
+
+(none)
+
+### New control mappings
+
+(none)
+
+### Other changes
+
+-->
+
+## 2026-08-28
+
+### New controls
+
+* Level 1
+    * (none)
+* Level 2
+    * (none)
+* Level 3
+    * (none)
+
+### Modified controls
+
+* [OSPS-LE-03.01](versions/2026-08-28#osps-le-0301) now also accepts a `LICENSES/` directory as a license location
+* [OSPS-GV-03.01](versions/2026-08-28#osps-gv-0301) now also accepts clearly stating that public contributions are not accepted
+* The "While active" qualifier was removed from all control requirement texts
+
+### Removed controls
+
+(none)
+
+### New control mappings
+
+* [OpenSSF Scorecard](versions/2026-08-28#external-frameworks)
+
+### Other changes
+
+* The control mappings are now maintained as machine-readable [Gemara](https://gemara.openssf.org) mapping documents, published to [grc.store](https://grc.store/openssf) with each release alongside the compiled control catalog
+* Each version now includes a generated External Framework Crosswalk page (external requirement → OSPS controls), and the External Frameworks table links each framework's mapping document
+* The External Frameworks table now lists only frameworks with published mappings; the OpenChain and OpenCRE entries were renamed to ISO/IEC 18974 and OpenCRE respectively
+* Baseline content and tooling migrated to the Gemara v1 schema
+
+## 2026-02-19
+
+### New controls
+
+* Level 1
+    * [OSPS-BR-01.03](versions/2026-02-19#osps-br-0103)
+* Level 2
+    * [OSPS-DO-07.01](versions/2026-02-19#osps-do-0701)
+* Level 3
+    * [OSPS-BR-01.04](versions/2026-02-19#osps-br-0104)
+
+
+### Modified controls
+
+* [OSPS-BR-01.01](versions/2026-02-19#osps-br-0101) updated to remove ambiguity and overlap
+* [OSPS-BR-03.02](versions/2026-02-19#osps-br-0302) updated to clarify intent
+* [OSPS-QA-04.01](versions/2026-02-19#osps-qa-0401) updated to clarify intent
+
+### Removed controls
+
+* OSPS-BR-01.02
+
+### New control mappings
+
+* [BSI-TR-03185-2](https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03185/BSI-TR-03185-2.pdf?__blob=publicationFile&v=5)
+* Additional [UKSSCOP](https://www.gov.uk/government/publications/software-security-code-of-practice/software-security-code-of-practice) 
+
+### Other changes
+
+* Control titles are more brief to improve clarity
+
+
 ## 2025-10-10
 
 ### New controls

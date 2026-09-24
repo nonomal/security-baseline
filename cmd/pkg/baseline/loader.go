@@ -4,22 +4,27 @@
 package baseline
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
+	"github.com/gemaraproj/go-gemara"
+	"github.com/gemaraproj/go-gemara/fetcher"
 	"github.com/goccy/go-yaml"
-	"github.com/ossf/gemara/layer2"
 
 	"github.com/ossf/security-baseline/pkg/types"
 )
 
 const (
-	LexiconFilename    = "lexicon.yaml"
-	FrameworksFilename = "frameworks.yaml"
+	LexiconFilename  = "lexicon.yaml"
+	MetadataFilename = "metadata.yaml"
+	MappingsDirname  = "mappings"
 )
 
-// Loader is an object that reads the baseline data
+// Loader reads baseline data from a directory of YAML source files
 type Loader struct {
 	DataPath string
 }
@@ -37,79 +42,134 @@ func (l *Loader) Load() (*types.Baseline, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error reading lexicon: %w", err)
 	}
-	frameworks, err := l.loadFrameworks()
-	if err != nil {
-		return nil, fmt.Errorf("error reading frameworks: %w", err)
-	}
-
 	b.Lexicon = lexicon
-	controlFamilies := []layer2.ControlFamily{}
-	familyIDs := map[string]string{}
 
-	for _, familyID := range types.ControlFamilies {
-		cf, err := l.loadControlFamily(familyID)
-		if err != nil {
-			return nil, fmt.Errorf("loading control family %s: %w", familyID, err)
-		}
-		familyIDs[cf.Title] = familyID
-		controlFamilies = append(controlFamilies, *cf)
+	catalog, err := l.loadMetadata()
+	if err != nil {
+		return nil, fmt.Errorf("error reading metadata: %w", err)
 	}
-	b.ControlFamilyIDs = familyIDs
-	b.Catalog = layer2.Catalog{
-		ControlFamilies: controlFamilies,
-		Metadata: layer2.Metadata{
-			MappingReferences: frameworks,
-		},
+
+	if err := l.loadControlFamilies(catalog); err != nil {
+		return nil, fmt.Errorf("error reading families: %w", err)
 	}
+
+	b.Catalog = *catalog
+
+	mappings, err := l.loadMappings()
+	if err != nil {
+		return nil, fmt.Errorf("error reading mappings: %w", err)
+	}
+	b.Mappings = mappings
+
 	return b, nil
 }
 
-// loadLexicon
-func (l *Loader) loadLexicon() ([]types.LexiconEntry, error) {
-	file, err := os.Open(filepath.Join(l.DataPath, LexiconFilename))
+// decodeYAMLFile opens a YAML file and decodes it into target with strict
+// field checking.
+func decodeYAMLFile(path string, target any) error {
+	file, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("error opening file: %w", err)
+		return fmt.Errorf("error opening file: %w", err)
 	}
 	defer file.Close() //nolint:errcheck
 
-	var lexicon []types.LexiconEntry
-
 	decoder := yaml.NewDecoder(file, yaml.DisallowUnknownField())
-	if err := decoder.Decode(&lexicon); err != nil {
-		return nil, fmt.Errorf("error decoding YAML: %w", err)
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("error decoding YAML: %w", err)
+	}
+	return nil
+}
+
+// loadLexicon decodes the controlled vocabulary used across the baseline.
+func (l *Loader) loadLexicon() ([]types.LexiconEntry, error) {
+	var lexicon []types.LexiconEntry
+	if err := decodeYAMLFile(filepath.Join(l.DataPath, LexiconFilename), &lexicon); err != nil {
+		return nil, err
 	}
 	return lexicon, nil
 }
 
-func (l *Loader) loadFrameworks() ([]layer2.MappingReference, error) {
-	file, err := os.Open(filepath.Join(l.DataPath, FrameworksFilename))
-	if err != nil {
-		return nil, fmt.Errorf("error opening file: %w", err)
+// loadMetadata decodes the catalog-level metadata.
+func (l *Loader) loadMetadata() (*gemara.ControlCatalog, error) {
+	var catalog gemara.ControlCatalog
+	if err := decodeYAMLFile(filepath.Join(l.DataPath, MetadataFilename), &catalog); err != nil {
+		return nil, err
 	}
-	defer file.Close() //nolint:errcheck
-
-	var metadata layer2.Metadata
-
-	decoder := yaml.NewDecoder(file, yaml.DisallowUnknownField())
-	if err := decoder.Decode(&metadata); err != nil {
-		return nil, fmt.Errorf("error decoding YAML: %w", err)
-	}
-	return metadata.MappingReferences, nil
+	return &catalog, nil
 }
 
-// loadControlFamily loads a ControlFamily definition from its YAML source
-func (l *Loader) loadControlFamily(familyID string) (*layer2.ControlFamily, error) {
-	file, err := os.Open(filepath.Join(l.DataPath, fmt.Sprintf("OSPS-%s.yaml", familyID)))
+// toFileURI converts local paths to RFC-8089 file:/// URIs, handling Windows drive-letter paths correctly.
+func toFileURI(path string) string {
+	switch {
+	case strings.HasPrefix(path, "https://"), strings.HasPrefix(path, "http://"):
+		return path
+	case strings.HasPrefix(path, "file:///"):
+		return path
+	case strings.HasPrefix(path, "file://"):
+		path = strings.TrimPrefix(path, "file://")
+	}
+	cleaned := filepath.Clean(path)
+	cleaned = strings.ReplaceAll(cleaned, "\\", "/")
+	isAbs := strings.HasPrefix(cleaned, "/") ||
+		filepath.IsAbs(path) ||
+		(len(cleaned) >= 3 && cleaned[1] == ':' && cleaned[2] == '/')
+	if isAbs {
+		return "file:///" + strings.TrimPrefix(cleaned, "/")
+	}
+	return cleaned
+}
+
+// loadMappings decodes every #MappingDocument YAML file found under the
+// baseline's mappings/ subdirectory. Results are returned sorted by file name
+// to keep downstream output deterministic.
+func (l *Loader) loadMappings() ([]gemara.MappingDocument, error) {
+	mappingsDir := filepath.Join(l.DataPath, MappingsDirname)
+	entries, err := os.ReadDir(mappingsDir)
 	if err != nil {
-		return nil, fmt.Errorf("error opening file: %w", err)
+		return nil, fmt.Errorf("reading mappings directory: %w", err)
 	}
-	defer file.Close() //nolint:errcheck
 
-	controlFamily := &layer2.ControlFamily{}
-
-	decoder := yaml.NewDecoder(file, yaml.Strict())
-	if err := decoder.Decode(controlFamily); err != nil {
-		return nil, fmt.Errorf("error decoding %s YAML: %w", familyID, err)
+	files := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if filepath.Ext(name) != ".yaml" && filepath.Ext(name) != ".yml" {
+			continue
+		}
+		files = append(files, name)
 	}
-	return controlFamily, nil
+	sort.Strings(files)
+
+	docs := make([]gemara.MappingDocument, 0, len(files))
+	for _, name := range files {
+		var doc gemara.MappingDocument
+		if err := decodeYAMLFile(filepath.Join(mappingsDir, name), &doc); err != nil {
+			return nil, fmt.Errorf("decoding mapping %s: %w", name, err)
+		}
+		docs = append(docs, doc)
+	}
+	return docs, nil
+}
+
+// loadControlFamilies decodes per-family YAML files and appends their groups
+// and controls onto the provided catalog.
+func (l *Loader) loadControlFamilies(catalog *gemara.ControlCatalog) error {
+	absData, err := filepath.Abs(l.DataPath)
+	if err != nil {
+		return fmt.Errorf("resolving absolute path: %w", err)
+	}
+
+	familyPaths := make([]string, 0, len(types.ControlFamilies))
+	for _, familyID := range types.ControlFamilies {
+		familyPath := toFileURI(filepath.Join(absData, fmt.Sprintf("OSPS-%s.yaml", familyID)))
+		familyPaths = append(familyPaths, familyPath)
+	}
+
+	if err := catalog.LoadFiles(context.Background(), &fetcher.URI{}, familyPaths); err != nil {
+		return fmt.Errorf("error loading controls families: %w", err)
+	}
+
+	return nil
 }

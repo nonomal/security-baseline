@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: Copyright 2026 The OSPS Baseline Authors
+# SPDX-License-Identifier: Apache-2.0
+---
+name: Publish to grc.store
+
+# Publishes the compiled ControlCatalog and every baseline/mappings/*.yaml to
+# grc.store. Auth is OIDC trusted publishing: `id-token: write` is the whole
+# setup, no secrets. A 403 means this repo is not yet registered as a trusted
+# publisher for the openssf namespace.
+# https://github.com/gemaraproj/grcli#publishing-from-github-actions
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build OCI layouts locally instead of pushing"
+        type: boolean
+        default: true
+      version:
+        description: "Version stamped on every artifact, and the OCI tag. Required for manual runs."
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Publish baseline catalog and mappings
+    runs-on: ubuntu-latest
+    # Keyed on the target version, not the workflow: two runs publishing the
+    # same version must serialize, but two different releases must not queue
+    # against each other (a queued run gets cancelled when a third arrives).
+    concurrency:
+      group: publish-grc-store-${{ github.event.release.tag_name || inputs.version }}
+      cancel-in-progress: false
+    env:
+      RELEASE_VERSION: ${{ github.event.release.tag_name || inputs.version }}
+      # If a version is manually typed instead of targeting an existing tag, the artifact is tagged as "draft"
+      ARTIFACT_DRAFT: ${{ github.event.release.tag_name && 'false' || 'true' }}
+      HUB_URL: https://hub.grc.store
+      DRY_RUN_FLAGS: ${{ inputs.dry_run && '--dry-run --no-sign' || '' }}
+    steps:
+      # A dispatch with an empty version input would otherwise stamp
+      # metadata.version: "" and publish under an empty OCI tag.
+      - name: Require a release tag or version input
+        run: |
+          if [ -z "$RELEASE_VERSION" ]; then
+            echo "::error::No version to publish: run this from a published release, or pass the version input."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Shared with cue-validate.yaml — the CUE gate must not drift between the
+      # workflow that checks a PR and the one that publishes.
+      - name: Compile catalog and vet it against the CUE schema
+        uses: ./.github/actions/compile-and-vet
+
+      - name: Setup oras
+        uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
+
+      - name: Install grcli
+        run: |
+          oras pull ghcr.io/gemaraproj/grcli@sha256:9e668b4a5a6bc93c48190f2495911e20276bbc3dff9d9e0b0de35a859b69ca5f --platform linux/amd64
+          sudo install grcli /usr/local/bin/grcli
+
+      # One grcli invocation per artifact: positional args to `publish` describe
+      # ONE artifact, they are not a batch. Release metadata is stamped onto a
+      # staged copy (grcli uses metadata.version as the OCI tag); committed YAML
+      # is untouched — in-repo it tracks devel, so its osps-baseline reference
+      # says "draft" and metadata.draft is true. The stamp pins the mapping
+      # documents' osps-baseline reference to the version being published and
+      # sets metadata.draft from ARTIFACT_DRAFT.
+      # Each artifact gets its own --output so dry-run layouts don't collide on
+      # the shared tag.
+      - name: Publish catalog and mapping documents to grc.store
+        run: |
+          for f in baseline.gemara.yaml baseline/mappings/*.yaml; do
+            name=$(basename "$f" .yaml)
+
+            yq '.metadata.version = strenv(RELEASE_VERSION) |
+                (.metadata.mapping-references[] | select(.id == "osps-baseline")).version = strenv(RELEASE_VERSION) |
+                .metadata.draft = env(ARTIFACT_DRAFT)' \
+              "$f" > "$RUNNER_TEMP/$name.yaml"
+
+            # A drifted reference id makes the pin above a silent no-op that
+            # `cue vet` still passes — "draft" is a valid version string — so
+            # assert the stamp landed rather than publishing an unstamped doc.
+            # The catalog has no osps-baseline self-reference, so it is exempt.
+            [ "$name" = baseline.gemara ] || yq -e '.metadata.mapping-references[] |
+                select(.id == "osps-baseline") | .version == strenv(RELEASE_VERSION)' \
+              "$RUNNER_TEMP/$name.yaml" > /dev/null
+
+            grcli publish "$RUNNER_TEMP/$name.yaml" --url "$HUB_URL" --license Apache-2.0 \
+              --output "grcli-out/$name" $DRY_RUN_FLAGS
+          done
+
+      - name: Upload dry-run OCI layouts
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: grcli-dry-run-layouts
+          path: grcli-out/
+          retention-days: 7
+          if-no-files-found: warn

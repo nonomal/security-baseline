@@ -38,7 +38,9 @@ In the detailed subsections you will find the control, rationale, and details no
 
 Where possible, we have added control mappings to external frameworks.
 These are not guaranteed to be 100% matches, but instead serve as references
-when working to meet the corresponding controls.
+to external elements that the Baseline maintainers believe relate to the Baseline
+control. This is not a functional connection, and does not imply that
+progress on one will necessarily result in progress on the other.
 
 For more information on the project and to make contributions, visit the [GitHub repo](https://github.com/ossf/security-baseline).
 
@@ -51,48 +53,42 @@ For more information on the project and to make contributions, visit the [GitHub
 * [Level 3](#level-3): for any code project that has a large number of consistent users
 
 ### Level 1
-{{ range .Catalog.ControlFamilies }}
-{{- range .Controls }}
+{{ range .Catalog.Controls }}
 {{- range .AssessmentRequirements }}
 {{- $req := . }}
-{{- if maxLevel .Applicability 1 }}
+{{- if and (not (isRetired .State)) (maxLevel .Applicability 1) }}
 **[{{ $req.Id }}]({{ $req.Id | asLink }})**: {{ $req.Text | addLinks }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
 
 ### Level 2
-{{ range .Catalog.ControlFamilies }}
-{{- range .Controls }}
+{{ range .Catalog.Controls }}
 {{- range .AssessmentRequirements }}
 {{- $req := . }}
-{{- if maxLevel .Applicability 2 }}
+{{- if and (not (isRetired .State)) (maxLevel .Applicability 2) }}
 **[{{ $req.Id }}]({{ $req.Id | asLink }})**: {{ $req.Text | addLinks }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
 
 ### Level 3
-{{ range .Catalog.ControlFamilies }}
-{{- range .Controls }}
+{{ range .Catalog.Controls }}
 {{- range .AssessmentRequirements }}
 {{- $req := . }}
-{{- if maxLevel .Applicability 3 }}
+{{- if and (not (isRetired .State)) (maxLevel .Applicability 3) }}
 **[{{ $req.Id }}]({{ $req.Id | asLink }})**: {{ $req.Text | addLinks }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- end }}
 
-{{ range .Catalog.ControlFamilies }}
+{{ range .Catalog.Groups }}
 
 ## {{ .Title }}
 
 {{ .Description }}
 
-{{ range .Controls }}
+{{ range controlsForGroup $.Catalog.Controls .Id }}
 
 ### {{ .Id }} - {{ .Title | addLinks | collapseNewlines }}
 
@@ -102,20 +98,26 @@ For more information on the project and to make contributions, visit the [GitHub
 
 #### {{ .Id }}
 
+{{ if isRetired .State -}}
+{{ .Text | collapseNewlines }}
+{{ else -}}
 **Requirement:** {{ .Text | addLinks | collapseNewlines }}
 
 **Recommendation:** {{ .Recommendation }}
 
 **Control applies to:**
-{{ range .Applicability }}- {{ . }}
+{{ range .Applicability }}- {{ . | applicabilityTitle }}
 {{ end }}
+
+{{- end -}}
 
 {{ end }}
 
-#### External Framework Mappings
-{{ if  .GuidelineMappings }}
-  {{ range .GuidelineMappings }}
-  - **{{ .ReferenceId | addLinks }}**: {{ range $index, $entry := .Entries }}{{ if $index }}, {{ end }}{{ $entry.ReferenceId }}{{ end }}
+#### External Framework Relations
+{{- $relations := relationsForControl .Id }}
+{{ if $relations }}
+  {{ range $relations }}
+  - **[{{ .Framework }}](#fw-{{ .Framework }})**: {{ range $index, $entry := .Entries }}{{ if $index }}, {{ end }}{{ $entry }}{{ end }}
   {{- end }}
 {{ end }}
 
@@ -126,12 +128,15 @@ For more information on the project and to make contributions, visit the [GitHub
 
 ## External Frameworks
 
-Controls within this document may map to the following external frameworks:
+Controls within this document may relate to the following external frameworks.
+Where a machine-readable [Gemara](https://gemara.openssf.org) mapping document
+exists, it is published to [grc.store](https://grc.store/openssf) with each
+Baseline release and linked below.
 
-| ID | Title | Version | Description |
-|----|-------|---------|-------------|
+| ID | Title | Version | Description | Mapping Document |
+|----|-------|---------|-------------|------------------|
 {{ range .Catalog.Metadata.MappingReferences -}}
-| {{ .Id }} | [{{ .Title }}]({{ .Url }}) | {{ .Version }} | {{ .Description }} |
+| <a name="fw-{{ .Id }}"></a>{{ .Id }} | [{{ .Title }}]({{ .Url }}) | {{ .Version }} | {{ .Description }} | {{ with mappingDocURL .Id }}[grc.store]({{ . }}){{ end }} |
 {{ end }}
 
 ---

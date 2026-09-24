@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/gemaraproj/go-gemara"
+
 	"github.com/ossf/security-baseline/pkg/types"
 )
 
@@ -94,12 +96,84 @@ func asLinkTemplateFunction(text string) string {
 		switch {
 		case unicode.IsLetter(r) || unicode.IsNumber(r):
 			return unicode.ToLower(r)
-		case r == '.':
-			return -1 // Existing versions drop ".", rather than mapping to "-"
+		case r == '.' || r == '/':
+			// kramdown deletes these when deriving a heading id ("CI/CD
+			// Pipeline" becomes #cicd-pipeline), so mapping them to "-"
+			// renders a dead anchor.
+			return -1
 		default:
 			return '-'
 		}
 	}, text)
+}
+
+func isRetired(state gemara.Lifecycle) bool {
+	return state == gemara.LifecycleRetired
+}
+
+// applicabilityTitle resolves an applicability group ID to its human-readable title.
+func applicabilityTitle(groups []gemara.Group, id string) string {
+	for _, g := range groups {
+		if g.Id == id {
+			return g.Title
+		}
+	}
+	return id
+}
+
+// controlsForGroup returns only the controls that belong to a given group id.
+func controlsForGroup(controls []gemara.Control, groupID string) []gemara.Control {
+	var out []gemara.Control
+	for i := range controls {
+		if controls[i].Group == groupID {
+			out = append(out, controls[i])
+		}
+	}
+	return out
+}
+
+// FrameworkRelation describes how a control relates to a single external framework.
+// It mirrors the shape the markdown template needs to render the per-control
+// "External Framework Relations" section.
+type FrameworkRelation struct {
+	Framework string
+	Entries   []string
+}
+
+// relationsForControl returns the external framework relations for a given OSPS
+// control id, aggregated from the loaded #MappingDocument artifacts. The result
+// is sorted by framework name for deterministic output.
+func relationsForControl(mappings []gemara.MappingDocument, controlID string) []FrameworkRelation {
+	byFW := map[string][]string{}
+	for i := range mappings {
+		doc := &mappings[i]
+		fw := doc.TargetReference.ReferenceId
+		if fw == "" {
+			continue
+		}
+		for _, m := range doc.Mappings {
+			if m.Source != controlID {
+				continue
+			}
+			for _, t := range m.Targets {
+				if t.EntryId == "" {
+					continue
+				}
+				byFW[fw] = append(byFW[fw], t.EntryId)
+			}
+		}
+	}
+	if len(byFW) == 0 {
+		return nil
+	}
+	out := make([]FrameworkRelation, 0, len(byFW))
+	for fw, entries := range byFW {
+		out = append(out, FrameworkRelation{Framework: fw, Entries: entries})
+	}
+	slices.SortFunc(out, func(a, b FrameworkRelation) int {
+		return strings.Compare(a.Framework, b.Framework)
+	})
+	return out
 }
 
 // loop through maturityLevels

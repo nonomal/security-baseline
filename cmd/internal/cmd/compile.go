@@ -17,8 +17,10 @@ type compileOptions struct {
 	outPath               string
 	checklistOutPath      string
 	baselinePath          string
+	crosswalkOutputPath   string
 	checklistTemplatePath string
 	templatePath          string
+	artifactVersion       string
 	validate              bool
 }
 
@@ -43,6 +45,11 @@ func (o *compileOptions) AddFlags(cmd *cobra.Command) {
 	)
 
 	cmd.PersistentFlags().StringVarP(
+		&o.crosswalkOutputPath, "crosswalk-output", "", "",
+		"path to crosswalk output file (crosswalk only generated if specified)",
+	)
+
+	cmd.PersistentFlags().StringVarP(
 		&o.checklistTemplatePath, "checklist-template", "", "template-checklist.md",
 		"path to the checklist template file",
 	)
@@ -53,6 +60,11 @@ func (o *compileOptions) AddFlags(cmd *cobra.Command) {
 
 	cmd.PersistentFlags().StringVarP(
 		&o.templatePath, "template", "t", "template.md", "path to the markdown template file",
+	)
+
+	cmd.PersistentFlags().StringVarP(
+		&o.artifactVersion, "artifact-version", "", "",
+		"published artifact version (release tag) to pin grc.store mapping document links to; latest if unset",
 	)
 
 	cmd.PersistentFlags().BoolVarP(
@@ -110,6 +122,7 @@ func addCompile(parentCmd *cobra.Command) {
 
 			// Generate the rendered version
 			gen := baseline.NewGenerator()
+			gen.ArtifactVersion = opts.artifactVersion
 
 			if opts.outPath == "" {
 				fmt.Fprintf(os.Stderr, "\n⚠️  No output path specified. Not rendering Baseline.")
@@ -121,8 +134,12 @@ func addCompile(parentCmd *cobra.Command) {
 			}
 
 			fmt.Printf("\nℹ️  Counts\n")
-			for _, family := range bline.Catalog.ControlFamilies {
-				fmt.Printf(" OSPS-%s: %d controls\n", bline.ControlFamilyIDs[family.Title], len(family.Controls))
+			groupCounts := map[string]int{}
+			for i := range bline.Catalog.Controls {
+				groupCounts[bline.Catalog.Controls[i].Group]++
+			}
+			for _, g := range bline.Catalog.Groups {
+				fmt.Printf(" %s: %d controls\n", g.Title, groupCounts[g.Id])
 			}
 			fmt.Printf("\n+ %d mapped frameworks\n", len(bline.Catalog.Metadata.MappingReferences))
 			fmt.Printf("\n+ %d lexicon entries\n", len(bline.Lexicon))
@@ -136,7 +153,26 @@ func addCompile(parentCmd *cobra.Command) {
 				fmt.Printf("\n✅ Checklist rendered to %s",
 					opts.checklistOutPath)
 			}
+			// Print a reverse crosswalk if they asked for it
+			if opts.crosswalkOutputPath != "" {
+				f, err := os.Create(opts.crosswalkOutputPath)
+				if err != nil {
+					return fmt.Errorf("creating crosswalk output file: %w", err)
+				}
+				defer func() {
+					if cerr := f.Close(); cerr != nil {
+						fmt.Printf("error closing file: %v\n", cerr)
+					}
+				}()
 
+				// Use the existing 'gen' and 'bline' variables
+				if err := gen.ExportReverseCrosswalk(bline, f); err != nil {
+					return fmt.Errorf("exporting reverse crosswalk: %w", err)
+				}
+
+				// Mirror their success message style
+				fmt.Printf("\n✅ Crosswalk rendered to %s", opts.crosswalkOutputPath)
+			}
 			return nil
 		},
 	}
